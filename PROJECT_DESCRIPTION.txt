@@ -1,0 +1,46 @@
+================================================================================
+MANIFEST PROJEKTU: SRDS High-Throughput Crypto System
+================================================================================
+
+1. FILOZOFIA ARCHITEKTURY: "Availability First" (AP)
+----------------------------------------------------
+Projekt jest demonstracją systemu rozproszonego, który przedkłada Dostępność (Availability)
+i Przepustowość (Throughput) nad natychmiastową Spójność (Consistency).
+
+Decyzja: NIE używamy transakcji LWT (Lightweight Transactions) ani blokad.
+Powód: Są zbyt wolne i blokują system. W świecie Real-Time Analytics liczy się
+przyjęcie każdego zdarzenia, nawet kosztem chwilowych konfliktów danych.
+
+2. AKTUALNY STAN SYSTEMU
+------------------------
+[Ingest Nodes] ---> [Cassandra Cluster (RF=2)] ---> [Analyzer Service]
+      ^                                                   |
+      |                                                   v
+[Simulation: Mock Exchange] <--- (WebSocket) --- [Dashboard / Trader Bots]
+
+Kluczowe Osiągnięcia:
+- Asynchroniczny zapis (Fire-and-forget) pozwalający na tysiące operacji/sek.
+- Write-Behind Aggregation (statystyki liczone w RAM i zrzucane okresowo).
+- Odporność na awarie węzłów (Replikacja).
+- Pełna pętla symulacji (Giełda -> Baza -> Analiza -> Bot -> Giełda).
+
+3. EKSPERYMENT "WYŚCIG O ZASOBY" (Optimistic Concurrency Control)
+-----------------------------------------------------------------
+Wdrażamy scenariusz "Sniper Battle" realizujący model Optymistycznej Kontroli Współbieżności
+(zgodnie z materiałami lab. SRDS, slajd 96).
+
+- Cel: Pokazanie, jak radzić sobie z brakiem transakcji ACID w systemach AP.
+- Mechanizm: "Fire & Verify" (Zapisz -> Odczekaj -> Zweryfikuj).
+- Zachowanie:
+  1. Boty optymistycznie zapisują swoje ID pod klucz (Symbol, Czas, Cena).
+  2. Czekają na propagację (Last Write Wins rozstrzyga konflikt w tle).
+  3. Czytają ten sam rekord. Jeśli widzą swoje ID -> Sukces (VERIFIED).
+     Jeśli widzą ID innego bota -> Porażka (CONFLICT).
+
+To pokazuje naturę systemów NoSQL: są niesamowicie szybkie, ale przerzucają
+odpowiedzialność za spójność biznesową na aplikację (lub akceptują błędy).
+
+4. CEL KOŃCOWY
+----------------
+Zbudowanie "niezniszczalnej rury danych", która pod ogromnym obciążeniem (Stress Test)
+nadal serwuje analizy w czasie rzeczywistym, demonstrując potęgę architektury luźno powiązanej.

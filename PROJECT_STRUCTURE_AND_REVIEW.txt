@@ -1,0 +1,56 @@
+================================================================================
+RAPORT STRUKTURY I ANALIZA PROJEKTU: SRDS Crypto Arbitrage Monitor
+================================================================================
+
+1. OGÓLNY OPIS
+--------------
+Projekt jest systemem rozproszonym klasy "Real-Time Analytics". Jego głównym celem
+jest agregacja danych rynkowych (cen kryptowalut) z wielu źródeł, składowanie ich
+w bazie danych zoptymalizowanej pod zapis (Cassandra) oraz wykrywanie arbitrażu.
+
+Architektura realizuje paradygmat AP (Availability & Partition Tolerance) z twierdzenia CAP.
+Priorytetem jest ciągłość przyjmowania danych, nawet kosztem chwilowej niespójności odczytu.
+
+2. STRUKTURA KATALOGÓW I PLIKÓW
+-------------------------------
+/ (Root)
+├── docker-compose.yml       # Definicja infrastruktury (3x Ingester, 2x Cassandra, Analyzer)
+├── Dockerfile               # Definicja obrazu kontenera (Multi-stage build)
+├── README.md                # Dokumentacja techniczna i instrukcja uruchomienia
+├── PROJECT_DESCRIPTION.txt  # Opis biznesowy i uzasadnienie Stress Testu
+└── src/main/java/com/srds/project/
+    ├── db/
+    │   └── MarketDataRepository.java  # Warstwa dostępu do danych. Kluczowy komponent wydajności.
+    │                                  # Implementuje asynchroniczny zapis i buforowanie liczników.
+    ├── analysis/
+    │   ├── ArbitrageService.java      # Logika biznesowa. Serwer HTTP (port 8080).
+    │   │                              # Analizuje dane w pętlach co 5 sekund.
+    │   └── (Inne klasy DTO/Main)
+    ├── ingest/                        # (Implikowane) Klienci WebSocket do giełd
+    └── simulation/                    # MockExchange.java, TraderBot.java (Symulacja rynku)
+
+3. ANALIZA TECHNICZNA I JAKOŚĆ KODU
+-----------------------------------
+
+[+] WYDAJNOŚĆ (PERFORMANCE):
+    - Zastosowanie `session.executeAsync()` w `MarketDataRepository` pozwala na obsługę
+      tysięcy zapytań na sekundę z jednego wątku.
+    - Użycie `LongAdder` i `ConcurrentHashMap` do zliczania statystyk w pamięci (write-behind)
+      zamiast uderzania do bazy przy każdym ticku to doskonała optymalizacja.
+
+[+] ARCHITEKTURA (ARCHITECTURE):
+    - Mikroserwisy są poprawnie odseparowane w kontenerach Docker.
+    - Zastosowanie profilu `stress` w Docker Compose pozwala na testy obciążeniowe bez
+      zaśmiecania środowiska przy domyślnym uruchomieniu.
+    - Replikacja (2 węzły Cassandra) zapewnia odporność na awarię i jest kompromisem dla 16GB RAM.
+    - Implementacja OCC (Optimistic Concurrency Control) w TraderBot demonstruje zaawansowane wzorce NoSQL.
+
+[!] POTENCJALNE PROBLEMY (ISSUES):
+    (Rozwiązano: Brakująca tabela `source_statistics` została dodana do dokumentacji)
+    (Rozwiązano: Skalowalność Analyzera - zmiana LIMIT na okno czasowe 5s)
+    (Rozwiązano: Hardcoded Values - dynamiczne pobieranie listy źródeł z bazy)
+    (Rozwiązano: Brakująca klasa MockExchange - dodano implementację symulatora)
+
+4. REKOMENDACJE
+---------------
+1. Monitorować zużycie pamięci przez Analyzer przy bardzo dużym obciążeniu (pobieranie wszystkich ticków z 5s).

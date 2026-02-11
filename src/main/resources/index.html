@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Crypto Arbitrage Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: sans-serif; background: #f4f4f9; padding: 20px; }
+        .container { max-width: 1000px; margin: 0 auto; }
+        .card { background: white; padding: 20px; margin-bottom: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        h2 { margin-top: 0; }
+        .stats { display: flex; gap: 20px; }
+        .stat-box { flex: 1; background: #e3f2fd; padding: 15px; border-radius: 5px; text-align: center; }
+        .stat-val { font-size: 1.5em; font-weight: bold; color: #1565c0; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background-color: #f2f2f2; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
+        <h1 style="margin: 0;">SRDS Arbitrage Monitor</h1>
+        <div style="display: flex; align-items: center; gap: 15px;">
+            <label style="font-size: 1.1em; cursor: pointer;">
+                <input type="checkbox" id="stressMode" style="transform: scale(1.5); margin-right: 5px;"> Stress Mode
+            </label>
+            <select id="symbolSelector" style="padding: 10px; font-size: 1.2em; border-radius: 5px; border: 1px solid #ccc;">
+                <option value="BTCUSDT">BTC / USDT</option>
+                <option value="ETHUSDT">ETH / USDT</option>
+            </select>
+        </div>
+    </div>
+    
+    <div class="card">
+        <h2 id="statsTitle">Live Statistics</h2>
+        <div class="stats">
+            <div class="stat-box">
+                <div>Max Spread</div>
+                <div id="maxSpread" class="stat-val">0.00%</div>
+            </div>
+            <div class="stat-box">
+                <div>Coordinator Node</div>
+                <div id="coordNode" class="stat-val">-</div>
+            </div>
+            <div class="stat-box">
+                <div>Last Update</div>
+                <div id="lastUpdate" class="stat-val">-</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Price History</h2>
+        <canvas id="priceChart"></canvas>
+    </div>
+    
+    <div class="card">
+        <h2>Arbitrage Spread (%)</h2>
+        <canvas id="spreadChart"></canvas>
+    </div>
+
+    <div class="card" id="globalStatsCard" style="display: none;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2>Global Database Statistics (Total Ticks)</h2>
+            <button onclick="fetchGlobalStats()" style="padding: 8px 16px; background: #1565c0; color: white; border: none; border-radius: 4px; cursor: pointer;">Update Now</button>
+        </div>
+        <canvas id="globalSourceChart"></canvas>
+    </div>
+
+    <div class="card" id="localStatsCard" style="display: none;">
+        <h2>Local Ticks Distribution (Sliding 5s Window)</h2>
+        <canvas id="sourceChart"></canvas>
+    </div>
+
+    <div class="card">
+        <h2>Sniper Battle Log (Last Write Wins Winners)</h2>
+        <table id="ordersTable">
+            <thead>
+                <tr>
+                    <th>Time Slot</th>
+                    <th>Winner Bot ID</th>
+                    <th>Price</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const ctxPrice = document.getElementById('priceChart').getContext('2d');
+    const ctxSpread = document.getElementById('spreadChart').getContext('2d');
+    const ctxSource = document.getElementById('sourceChart').getContext('2d');
+    const ctxGlobalSource = document.getElementById('globalSourceChart').getContext('2d');
+    const symbolSelector = document.getElementById('symbolSelector');
+    const stressModeCheckbox = document.getElementById('stressMode');
+
+    const MAX_DATA_POINTS = 50; // Keep the last 50 data points
+
+    const priceChart = new Chart(ctxPrice, {
+        type: 'line',
+        data: { labels: [], datasets: [
+            { label: 'Binance', borderColor: '#F3BA2F', data: [], tension: 0.1 },
+            { label: 'Kraken', borderColor: '#5741D9', data: [], tension: 0.1 },
+            { label: 'Coinbase', borderColor: '#0052FF', data: [], tension: 0.1 },
+            { label: 'Mock Exchange', borderColor: '#00FF00', borderDash: [2, 2], data: [], tension: 0.1 },
+            { label: 'Stress Test', borderColor: '#FF0000', borderDash: [5, 5], data: [], tension: 0.1 }
+        ]},
+        options: { responsive: true, interaction: { mode: 'index', intersect: false }, spanGaps: true }
+    });
+
+    const spreadChart = new Chart(ctxSpread, {
+        type: 'line',
+        data: { labels: [], datasets: [
+            { label: 'Spread %', borderColor: '#ff5722', backgroundColor: 'rgba(255, 87, 34, 0.2)', data: [], fill: true }
+        ]},
+        options: { responsive: true, scales: { y: { beginAtZero: true } }, spanGaps: true }
+    });
+
+    const sourceChart = new Chart(ctxSource, {
+        type: 'bar',
+        data: { labels: ['Binance', 'Kraken', 'Coinbase', 'Stress Test'], datasets: [
+            { label: 'Ticks Count', backgroundColor: ['#F3BA2F', '#5741D9', '#0052FF', '#FF0000'], data: [0, 0, 0, 0] }
+        ]},
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
+    });
+
+    const globalSourceChart = new Chart(ctxGlobalSource, {
+        type: 'bar',
+        data: { labels: ['Binance', 'Kraken', 'Coinbase', 'Stress Test'], datasets: [
+            { label: 'Total Ticks in DB', backgroundColor: ['#F3BA2F', '#5741D9', '#0052FF', '#FF0000'], data: [0, 0, 0, 0] }
+        ]},
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
+    });
+
+
+    function updateDashboard(latestData) {
+        const selectedSymbol = symbolSelector.value;
+        if (latestData.symbol !== selectedSymbol) return; // Ignore data for other symbols
+
+        document.getElementById('statsTitle').innerText = `Live Statistics (${selectedSymbol})`;
+
+        const label = new Date(latestData.timestamp).toLocaleTimeString();
+        
+        // Helper to clean zero values for better chart readability
+        const clean = val => (val && val > 0) ? val : null;
+
+        // Add new data and shift old data if necessary
+        function addData(chart, newLabel, newData) {
+            chart.data.labels.push(newLabel);
+            newData.forEach((val, index) => {
+                chart.data.datasets[index].data.push(val);
+            });
+
+            if (chart.data.labels.length > MAX_DATA_POINTS) {
+                chart.data.labels.shift();
+                chart.data.datasets.forEach(dataset => {
+                    dataset.data.shift();
+                });
+            }
+        }
+        
+        const prices = latestData.prices || {};
+        const counts = latestData.counts || {};
+        const isStress = stressModeCheckbox.checked;
+
+        const priceData = [
+            clean(prices['binance']),
+            clean(prices['kraken']),
+            clean(prices['coinbase']),
+            clean(prices['mock_exchange']),
+            isStress ? clean(prices['stress_generator']) : null
+        ];
+        addData(priceChart, label, priceData);
+        priceChart.update();
+
+        addData(spreadChart, label, [latestData.diff]);
+        spreadChart.update();
+
+        // Update Stats Boxes
+        document.getElementById('maxSpread').innerText = latestData.diff.toFixed(4) + '%';
+        document.getElementById('coordNode').innerText = latestData.coord;
+        document.getElementById('lastUpdate').innerText = label;
+
+        // Toggle visibility and update stress-related charts
+        document.getElementById('globalStatsCard').style.display = isStress ? 'block' : 'none';
+        document.getElementById('localStatsCard').style.display = isStress ? 'block' : 'none';
+
+        if (isStress) {
+            sourceChart.data.datasets[0].data = [
+                counts['binance'] || 0,
+                counts['kraken'] || 0,
+                counts['coinbase'] || 0,
+                counts['stress_generator'] || 0
+            ];
+            sourceChart.update();
+        }
+
+        // Update Orders Table
+        const tbody = document.querySelector('#ordersTable tbody');
+        tbody.innerHTML = '';
+        if (latestData.orders) {
+            latestData.orders.forEach(order => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${new Date(order.time).toLocaleTimeString()}</td>
+                    <td style="font-weight: bold; color: #4caf50;">${order.botId}</td>
+                    <td>$${order.price.toFixed(2)}</td>
+                `;
+                tbody.appendChild(row);
+            });
+        }
+    }
+
+    function clearCharts() {
+        priceChart.data.labels = [];
+        priceChart.data.datasets.forEach(d => d.data = []);
+        priceChart.update();
+
+        spreadChart.data.labels = [];
+        spreadChart.data.datasets.forEach(d => d.data = []);
+        spreadChart.update();
+    }
+    
+    function connectWebSocket() {
+        const ws = new WebSocket('ws://localhost:8081');
+
+        ws.onopen = function() {
+            console.log('WebSocket connection established.');
+        };
+
+        ws.onmessage = function(event) {
+            try {
+                const data = JSON.parse(event.data);
+                updateDashboard(data);
+            } catch (e) {
+                console.error("Error processing message", e);
+            }
+        };
+
+        ws.onclose = function() {
+            console.log('WebSocket connection closed. Reconnecting in 5 seconds...');
+            setTimeout(connectWebSocket, 5000); // Attempt to reconnect
+        };
+        
+        ws.onerror = function(err) {
+            console.error('WebSocket error:', err);
+            ws.close(); // This will trigger the onclose handler
+        };
+    }
+
+    async function fetchGlobalStats() {
+        try {
+            const response = await fetch('/api/stats');
+            const data = await response.json();
+            globalSourceChart.data.datasets[0].data = [data['binance'], data['kraken'], data['coinbase'], data['stress_generator']];
+            globalSourceChart.update();
+
+        } catch (e) {
+            console.error("Error fetching global stats", e);
+        }
+    }
+
+    async function loadHistory() {
+        clearCharts();
+        try {
+            const response = await fetch('/api/arbitrage');
+            const history = await response.json();
+            // History is ordered newest first, reverse for chart
+            const selectedSymbol = symbolSelector.value;
+            
+            history.reverse().forEach(entry => {
+                if (entry.symbol === selectedSymbol) {
+                    updateDashboard(entry);
+                }
+            });
+        } catch (e) {
+            console.error("Error loading history", e);
+        }
+    }
+
+    symbolSelector.addEventListener('change', loadHistory);
+    stressModeCheckbox.addEventListener('change', loadHistory);
+
+    connectWebSocket();
+    loadHistory(); // Load initial data
+</script>
+</body>
+</html>
